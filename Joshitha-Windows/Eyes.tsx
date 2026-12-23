@@ -107,15 +107,36 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement){
     }
    }
  }
- let width=0,height=0,s=1,dpr=1
+ let width=0,height=0,s=1,dpr=1,mobile=false
+ type Drop={x:number,y:number,len:number,speed:number,alpha:number,size:number,charIdx:number,isWord:boolean}
+ let drops:Drop[]=[]
+ function initDrops(){
+  const count=mobile?Math.max(22,Math.round(width/15)):Math.max(38,Math.round(width/26))
+  drops=Array.from({length:count},()=>{
+   const z=.35+rand()*.65
+   return {
+    x:Math.round(rand()*width),
+    y:rand()*height,
+    len:Math.round(18+z*(mobile?58:78)),
+    speed:85+z*195,
+    alpha:.08+z*.22,
+    size:mobile?(z>.72?2:1):(z>.78?1.6:1),
+    charIdx:Math.floor(rand()*name.length),
+    isWord:rand()<.32
+   }
+  })
+ }
  function resize(){
   width=innerWidth;height=innerHeight;dpr=Math.min(3,devicePixelRatio||1)
-  canvas.width=width*dpr;canvas.height=height*dpr
-  s=Math.min(width/W,height/(H+50))
+  mobile=width<640||height>width*1.15
+  canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr)
+  canvas.style.imageRendering=mobile?'pixelated':'auto'
+  s=mobile?Math.min(width/W,height/H):Math.min(width/W,height/(H+50))
+  initDrops()
  }
  resize()
  const taps:{x:number,y:number,t:number}[]=[]
- let cached=false;let start=performance.now(),last=start,frame=0,gx=0,gy=0,tx=0,ty=0,until=-1,blinkAt=7950,nextLook=7750,mx=0,my=0
+ let cached=false;let start=performance.now(),last=start,frame=0,gx=0,gy=0,tx=0,ty=0,until=-1,blinkAt=8200,nextLook=7750,mx=0,my=0
  let zoomed=false,focusX=0,focusY=0,progress=0
  function toggleZoom(active:boolean){
    zoomed=active
@@ -137,7 +158,7 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement){
  function key(e:KeyboardEvent){
   if(e.key==='Escape'){toggleZoom(false);taps.length=0}
   if(e.key.toLowerCase()==='r'&&!e.repeat){
-   toggleZoom(false);progress=0;cached=false;start=performance.now();taps.length=0;blinkAt=7950;nextLook=7750;gx=gy=mx=my=0;until=-1;update(0,0,0)
+   toggleZoom(false);progress=0;cached=false;start=performance.now();taps.length=0;blinkAt=8200;nextLook=7750;gx=gy=mx=my=0;until=-1;update(0,0,0)
   }
  }
  function draw(now:number){
@@ -147,8 +168,53 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement){
   ctx.fillStyle='black';ctx.fillRect(-width/2,-height/2,width,height)
   progress=still?Number(zoomed):sat(progress+(zoomed?1:-1)*dt/680)
   const mix=smooth(progress),scale=s+(Math.max(4.4,s*3)-s)*mix
+  ctx.imageSmoothingEnabled=!mobile||mix>0
   const panX=focusX*(scale-s*(1-mix)),panY=focusY*(scale-s*(1-mix))
-  ctx.save();ctx.translate(-panX,-panY);ctx.scale(scale,scale)
+  // Cinematic silver-blue digital rain (pixel-snapped crisp drops in mobile view).
+  if(!still&&drops.length){
+   const rainDim=1-.62*mix
+   const dtSec=dt/1000
+   ctx.save()
+   ctx.textAlign='center';ctx.textBaseline='bottom'
+   for(const d of drops){
+    d.y+=d.speed*dtSec
+    if(d.y-d.len>height){d.y=-rand()*height*.35;d.x=Math.round(rand()*width);d.charIdx=Math.floor(rand()*name.length)}
+    const rx=mobile?Math.round(d.x-width/2):d.x-width/2
+    const ry=mobile?Math.round(d.y-height/2):d.y-height/2
+    const a=d.alpha*rainDim
+    if(a<.01)continue
+    if(mobile){
+     // Crisp pixel-format rain column + square pixel head for mobile view.
+     const segs=5,segH=Math.max(2,Math.round(d.len/segs))
+     for(let i=0;i<segs;i++){
+      const f=1-i/segs
+      ctx.fillStyle=`rgba(196,222,255,${(a*f*.75).toFixed(3)})`
+      ctx.fillRect(rx,ry-(i+1)*segH,d.size,segH)
+     }
+     if(d.isWord){
+      ctx.font='bold 9px monospace'
+      ctx.fillStyle=`rgba(222,238,255,${(a*1.15).toFixed(3)})`
+      ctx.fillText(name[d.charIdx],rx+d.size/2,ry-2)
+     }
+     ctx.fillStyle=`rgba(240,248,255,${Math.min(.9,a*2.4).toFixed(3)})`
+     ctx.fillRect(rx,ry,d.size,d.size)
+    }else{
+     const g=ctx.createLinearGradient(rx,ry-d.len,rx,ry)
+     g.addColorStop(0,'rgba(170,210,255,0)')
+     g.addColorStop(.82,`rgba(196,224,255,${(a*.65).toFixed(3)})`)
+     g.addColorStop(1,`rgba(242,248,255,${Math.min(.85,a*1.9).toFixed(3)})`)
+     ctx.fillStyle=g
+     ctx.fillRect(rx,ry-d.len,d.size,d.len)
+     if(d.isWord){
+      ctx.font='bold 10px monospace'
+      ctx.fillStyle=`rgba(218,236,255,${(a*.92).toFixed(3)})`
+      ctx.fillText(name[d.charIdx],rx+d.size/2,ry-1)
+     }
+    }
+   }
+   ctx.restore()
+  }
+  ctx.save();ctx.translate(mobile&&mix===0?Math.round(-panX):-panX,mobile&&mix===0?Math.round(-panY):-panY);ctx.scale(scale,scale)
   if(t<2500){
    ctx.globalAlpha=smooth(t/1100)*(1-smooth((t-1700)/800))
    ctx.shadowColor='#adcfff';ctx.shadowBlur=22*s
@@ -163,8 +229,8 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement){
      else{mx=(rand()*2-1)*8.5;my=(rand()*2-1)*3.4}
      nextLook=t+950+rand()*1350
     }
-    // Average ~46 blinks/min: 290ms blink + ~1014ms gap (820..1208ms) ≈ 1304ms cycle.
-    if(t>blinkAt+290)blinkAt=t+820+rand()*388
+    // Average ~30 blinks/min: 290ms blink + ~1710ms gap (1480..1940ms) ≈ 2000ms cycle.
+    if(t>blinkAt+290)blinkAt=t+1480+rand()*460
     const b=t-blinkAt,blink=b<0?0:b<100?smooth(b/100):1-smooth((b-100)/190)
     const driftX=Math.sin(t*.0011)*.9,driftY=Math.cos(t*.00085)*.5
     const ease=1-Math.exp(-dt/(now<until?95:220))
@@ -336,7 +402,7 @@ export default function Eyes(){
  },[])
 
  return <>
-  <canvas ref={ref} style={{position:'fixed',inset:0,width:'100%',height:'100%',touchAction:'none',background:'black'}} aria-label="Joshitha word portrait. Tap to zoom into the names. Tap again or press Escape to zoom out. Press R to replay. Press M to mute or unmute."/>
+  <canvas ref={ref} style={{position:'fixed',inset:0,width:'100%',height:'100%',touchAction:'none',background:'black',imageRendering:typeof window!=='undefined'&&(window.innerWidth<640||window.innerHeight>window.innerWidth*1.15)?'pixelated':'auto'}} aria-label="Joshitha word portrait. Tap to zoom into the names. Tap again or press Escape to zoom out. Press R to replay. Press M to mute or unmute."/>
   <button
    type="button"
    onClick={toggleSound}
