@@ -115,7 +115,7 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement){
  }
  resize()
  const taps:{x:number,y:number,t:number}[]=[]
- let cached=false;let start=performance.now(),last=start,frame=0,gx=0,gy=0,tx=0,ty=0,until=-1,blinkAt=8850,nextLook=8200,mx=0,my=0
+ let cached=false;let start=performance.now(),last=start,frame=0,gx=0,gy=0,tx=0,ty=0,until=-1,blinkAt=7950,nextLook=7750,mx=0,my=0
  let zoomed=false,focusX=0,focusY=0,progress=0
  function toggleZoom(active:boolean){
    zoomed=active
@@ -126,7 +126,7 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement){
   const now=performance.now()
   if(!reduced.matches&&now-start<7600)return
   const x=(e.clientX-width/2)/s,y=(e.clientY-height/2)/s
-  tx=Math.tanh(x/300)*10;ty=Math.tanh(y/220)*4;until=now+1200
+  tx=Math.tanh(x/300)*11;ty=Math.tanh(y/220)*4.5;until=now+1400
   if(e.type==='pointerdown'&&zoomed){toggleZoom(false);taps.length=0;return}
   if(e.type==='pointerdown'&&Math.abs(x)<=550&&Math.abs(y)<228){
     focusX=x;focusY=y;toggleZoom(true)
@@ -137,7 +137,7 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement){
  function key(e:KeyboardEvent){
   if(e.key==='Escape'){toggleZoom(false);taps.length=0}
   if(e.key.toLowerCase()==='r'&&!e.repeat){
-   toggleZoom(false);progress=0;cached=false;start=performance.now();taps.length=0;blinkAt=8850;nextLook=8200;gx=gy=mx=my=0;until=-1;update(0,0,0)
+   toggleZoom(false);progress=0;cached=false;start=performance.now();taps.length=0;blinkAt=7950;nextLook=7750;gx=gy=mx=my=0;until=-1;update(0,0,0)
   }
  }
  function draw(now:number){
@@ -157,11 +157,19 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement){
   while(taps.length&&now-taps[0].t>2000)taps.shift()
   if(t>1580){
    if(t>7550){
-    if(t>nextLook){mx=(rand()-.5)*5;my=(rand()-.5)*2;nextLook=t+500+rand()*1550}
-    if(t>blinkAt+290)blinkAt=t+3200+rand()*3550
-    const b=t-blinkAt,blink=b<100?smooth(b/100):1-smooth((b-100)/190)
-    const ease=1-Math.exp(-dt/(now<until?86:175))
-    gx+=((now<until?tx:mx)-gx)*ease;gy+=((now<until?ty:my)-gy)*ease
+    if(t>nextLook){
+     // Natural idle glances with gentle center bias (left, right, soft diagonals, viewer).
+     if(rand()<.35){mx=0;my=0}
+     else{mx=(rand()*2-1)*8.5;my=(rand()*2-1)*3.4}
+     nextLook=t+950+rand()*1350
+    }
+    // Average ~46 blinks/min: 290ms blink + ~1014ms gap (820..1208ms) ≈ 1304ms cycle.
+    if(t>blinkAt+290)blinkAt=t+820+rand()*388
+    const b=t-blinkAt,blink=b<0?0:b<100?smooth(b/100):1-smooth((b-100)/190)
+    const driftX=Math.sin(t*.0011)*.9,driftY=Math.cos(t*.00085)*.5
+    const ease=1-Math.exp(-dt/(now<until?95:220))
+    const targetX=(now<until?tx:mx)+driftX,targetY=(now<until?ty:my)+driftY
+    gx+=(targetX-gx)*ease;gy+=(targetY-gy)*ease
     update(still?0:gx,still?0:gy,still?0:blink*.995)
    }
    // Redraw the visible names from the master glyph at screen resolution.
