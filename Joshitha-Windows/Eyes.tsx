@@ -76,7 +76,7 @@ function portrait(img:HTMLImageElement){
  return {field,update,tone,buf}
 }
 
-function play(canvas:HTMLCanvasElement,img:HTMLImageElement){
+function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCaption:boolean,zoomed:boolean})=>void){
  const ctx=canvas.getContext('2d')!,{field,update,tone,buf}=portrait(img)
  const reduced=matchMedia('(prefers-reduced-motion: reduce)')
  const title=surface(W,H)
@@ -109,22 +109,34 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement){
  }
  let width=0,height=0,s=1,dpr=1,mobile=false
  type Drop={x:number,y:number,len:number,speed:number,alpha:number,size:number,charIdx:number,isWord:boolean}
- let drops:Drop[]=[]
- function initDrops(){
-  const count=mobile?Math.max(22,Math.round(width/15)):Math.max(38,Math.round(width/26))
-  drops=Array.from({length:count},()=>{
+ type Mote={x:number,y:number,vx:number,vy:number,r:number,phase:number,alpha:number}
+ type Spark={x:number,y:number,vx:number,vy:number,size:number,born:number}
+ let drops:Drop[]=[],motes:Mote[]=[],sparks:Spark[]=[]
+ function initAmbient(){
+  const rainCount=mobile?Math.max(24,Math.round(width/14)):Math.max(42,Math.round(width/24))
+  drops=Array.from({length:rainCount},()=>{
    const z=.35+rand()*.65
    return {
     x:Math.round(rand()*width),
     y:rand()*height,
-    len:Math.round(18+z*(mobile?58:78)),
-    speed:85+z*195,
-    alpha:.08+z*.22,
+    len:Math.round(20+z*(mobile?60:84)),
+    speed:90+z*210,
+    alpha:.09+z*.24,
     size:mobile?(z>.72?2:1):(z>.78?1.6:1),
     charIdx:Math.floor(rand()*name.length),
-    isWord:rand()<.32
+    isWord:rand()<.34
    }
   })
+  const moteCount=mobile?26:44
+  motes=Array.from({length:moteCount},()=>({
+   x:rand()*width,
+   y:rand()*height,
+   vx:(rand()-.5)*11,
+   vy:-(4+rand()*10),
+   r:mobile?(rand()>.65?2:1):(.8+rand()*1.6),
+   phase:rand()*Math.PI*2,
+   alpha:.16+rand()*.32
+  }))
  }
  function resize(){
   width=innerWidth;height=innerHeight;dpr=Math.min(3,devicePixelRatio||1)
@@ -132,12 +144,20 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement){
   canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr)
   canvas.style.imageRendering=mobile?'pixelated':'auto'
   s=mobile?Math.min(width/W,height/H):Math.min(width/W,height/(H+50))
-  initDrops()
+  initAmbient()
  }
  resize()
  const taps:{x:number,y:number,t:number}[]=[]
  let cached=false;let start=performance.now(),last=start,frame=0,gx=0,gy=0,tx=0,ty=0,until=-1,blinkAt=8200,nextLook=7750,mx=0,my=0
- let zoomed=false,focusX=0,focusY=0,progress=0
+ let zoomed=false,focusX=0,focusY=0,progress=0,lastCaption=false,lastZoomEmit=false
+ function spawnSparks(sx:number,sy:number,now:number){
+  for(let i=0;i<14;i++){
+   const a=Math.PI*2*i/14+(rand()-.5)*.35
+   const sp=28+rand()*68
+   sparks.push({x:sx,y:sy,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp*.85-8,size:mobile?(rand()>.5?2:1):(1.2+rand()*1.6),born:now})
+  }
+  if(sparks.length>70)sparks.splice(0,sparks.length-70)
+ }
  function toggleZoom(active:boolean){
    zoomed=active
    canvas.style.cursor=active?'zoom-out':'zoom-in'
@@ -152,17 +172,18 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement){
   if(e.type==='pointerdown'&&Math.abs(x)<=550&&Math.abs(y)<228){
     focusX=x;focusY=y;toggleZoom(true)
     taps.push({x,y,t:now});if(taps.length>6)taps.shift()
+    if(!reduced.matches)spawnSparks(e.clientX-width/2,e.clientY-height/2,now)
     if(blinkAt>now-start+600)blinkAt=now-start+360
   }
  }
  function key(e:KeyboardEvent){
   if(e.key==='Escape'){toggleZoom(false);taps.length=0}
   if(e.key.toLowerCase()==='r'&&!e.repeat){
-   toggleZoom(false);progress=0;cached=false;start=performance.now();taps.length=0;blinkAt=8200;nextLook=7750;gx=gy=mx=my=0;until=-1;update(0,0,0)
+   toggleZoom(false);progress=0;cached=false;start=performance.now();taps.length=0;sparks.length=0;blinkAt=8200;nextLook=7750;gx=gy=mx=my=0;until=-1;update(0,0,0);initAmbient()
   }
  }
  function draw(now:number){
-  const still=reduced.matches,t=still?10000:now-start,dt=Math.min(80,now-last)
+  const still=reduced.matches,t=still?10000:now-start,dt=Math.min(80,now-last),dtSec=dt/1000
   last=now
   ctx.setTransform(dpr,0,0,dpr,width*dpr/2,height*dpr/2)
   ctx.fillStyle='black';ctx.fillRect(-width/2,-height/2,width,height)
@@ -170,50 +191,93 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement){
   const mix=smooth(progress),scale=s+(Math.max(4.4,s*3)-s)*mix
   ctx.imageSmoothingEnabled=!mobile||mix>0
   const panX=focusX*(scale-s*(1-mix)),panY=focusY*(scale-s*(1-mix))
-  // Cinematic silver-blue digital rain (pixel-snapped crisp drops in mobile view).
-  if(!still&&drops.length){
-   const rainDim=1-.62*mix
-   const dtSec=dt/1000
-   ctx.save()
-   ctx.textAlign='center';ctx.textBaseline='bottom'
-   for(const d of drops){
-    d.y+=d.speed*dtSec
-    if(d.y-d.len>height){d.y=-rand()*height*.35;d.x=Math.round(rand()*width);d.charIdx=Math.floor(rand()*name.length)}
-    const rx=mobile?Math.round(d.x-width/2):d.x-width/2
-    const ry=mobile?Math.round(d.y-height/2):d.y-height/2
-    const a=d.alpha*rainDim
-    if(a<.01)continue
-    if(mobile){
-     // Crisp pixel-format rain column + square pixel head for mobile view.
-     const segs=5,segH=Math.max(2,Math.round(d.len/segs))
-     for(let i=0;i<segs;i++){
-      const f=1-i/segs
-      ctx.fillStyle=`rgba(196,222,255,${(a*f*.75).toFixed(3)})`
-      ctx.fillRect(rx,ry-(i+1)*segH,d.size,segH)
-     }
-     if(d.isWord){
-      ctx.font='bold 9px monospace'
-      ctx.fillStyle=`rgba(222,238,255,${(a*1.15).toFixed(3)})`
-      ctx.fillText(name[d.charIdx],rx+d.size/2,ry-2)
-     }
-     ctx.fillStyle=`rgba(240,248,255,${Math.min(.9,a*2.4).toFixed(3)})`
-     ctx.fillRect(rx,ry,d.size,d.size)
-    }else{
-     const g=ctx.createLinearGradient(rx,ry-d.len,rx,ry)
-     g.addColorStop(0,'rgba(170,210,255,0)')
-     g.addColorStop(.82,`rgba(196,224,255,${(a*.65).toFixed(3)})`)
-     g.addColorStop(1,`rgba(242,248,255,${Math.min(.85,a*1.9).toFixed(3)})`)
-     ctx.fillStyle=g
-     ctx.fillRect(rx,ry-d.len,d.size,d.len)
-     if(d.isWord){
-      ctx.font='bold 10px monospace'
-      ctx.fillStyle=`rgba(218,236,255,${(a*.92).toFixed(3)})`
-      ctx.fillText(name[d.charIdx],rx+d.size/2,ry-1)
+
+  // Notify React only when caption/zoom visibility actually flips (zero RAF re-renders).
+  const showCap=t>9000&&!zoomed
+  if(showCap!==lastCaption||zoomed!==lastZoomEmit){
+   lastCaption=showCap;lastZoomEmit=zoomed
+   onState?.({showCaption:showCap,zoomed})
+  }
+
+  // Soft breathing midnight-navy halo behind the eyes so they float in 3D space.
+  const breath=.5+.5*Math.sin(t*.0011)
+  const auraR=Math.max(width,height)*.56
+  const aura=ctx.createRadialGradient(0,0,auraR*.08,0,0,auraR)
+  aura.addColorStop(0,`rgba(18,34,62,${(.16+.06*breath)*(1-.4*mix)})`)
+  aura.addColorStop(.55,`rgba(9,16,32,${(.07+.03*breath)*(1-.5*mix)})`)
+  aura.addColorStop(1,'rgba(0,0,0,0)')
+  ctx.fillStyle=aura;ctx.fillRect(-width/2,-height/2,width,height)
+
+  // Rain ONLY during the intro (0–7.55s), melting smoothly away as the eyes finish forming.
+  if(!still&&t<7550&&drops.length){
+   const rainFade=1-smooth((t-6200)/1350)
+   if(rainFade>.01){
+    ctx.save()
+    ctx.textAlign='center';ctx.textBaseline='bottom'
+    for(const d of drops){
+     d.y+=d.speed*dtSec
+     if(d.y-d.len>height){d.y=-rand()*height*.35;d.x=Math.round(rand()*width);d.charIdx=Math.floor(rand()*name.length)}
+     const rx=mobile?Math.round(d.x-width/2):d.x-width/2
+     const ry=mobile?Math.round(d.y-height/2):d.y-height/2
+     const a=d.alpha*rainFade
+     if(a<.01)continue
+     if(mobile){
+      const segs=5,segH=Math.max(2,Math.round(d.len/segs))
+      for(let i=0;i<segs;i++){
+       const f=1-i/segs
+       ctx.fillStyle=`rgba(196,222,255,${(a*f*.78).toFixed(3)})`
+       ctx.fillRect(rx,ry-(i+1)*segH,d.size,segH)
+      }
+      if(d.isWord){
+       ctx.font='bold 9px monospace'
+       ctx.fillStyle=`rgba(222,238,255,${(a*1.15).toFixed(3)})`
+       ctx.fillText(name[d.charIdx],rx+d.size/2,ry-2)
+      }
+      ctx.fillStyle=`rgba(240,248,255,${Math.min(.92,a*2.5).toFixed(3)})`
+      ctx.fillRect(rx,ry,d.size,d.size)
+     }else{
+      const g=ctx.createLinearGradient(rx,ry-d.len,rx,ry)
+      g.addColorStop(0,'rgba(170,210,255,0)')
+      g.addColorStop(.82,`rgba(196,224,255,${(a*.65).toFixed(3)})`)
+      g.addColorStop(1,`rgba(242,248,255,${Math.min(.88,a*1.95).toFixed(3)})`)
+      ctx.fillStyle=g
+      ctx.fillRect(rx,ry-d.len,d.size,d.len)
+      if(d.isWord){
+       ctx.font='bold 10px monospace'
+       ctx.fillStyle=`rgba(218,236,255,${(a*.92).toFixed(3)})`
+       ctx.fillText(name[d.charIdx],rx+d.size/2,ry-1)
+      }
      }
     }
+    ctx.restore()
    }
-   ctx.restore()
   }
+
+  // Dreamy floating silver stardust motes gently rising after the rain clears (t > 6.8s).
+  if(!still&&t>6800&&motes.length){
+   const moteIn=smooth((t-6800)/1800)*(1-.68*mix)
+   if(moteIn>.01){
+    ctx.save()
+    for(const m of motes){
+     m.x+=m.vx*dtSec;m.y+=m.vy*dtSec
+     if(m.y<-8){m.y=height+8;m.x=rand()*width}
+     if(m.x<-8)m.x=width+8;else if(m.x>width+8)m.x=-8
+     const tw=.4+.6*(.5+.5*Math.sin(t*.0022+m.phase))
+     const a=m.alpha*tw*moteIn
+     if(a<.015)continue
+     const mx2=mobile?Math.round(m.x-width/2):m.x-width/2
+     const my2=mobile?Math.round(m.y-height/2):m.y-height/2
+     ctx.fillStyle=`rgba(218,236,255,${a.toFixed(3)})`
+     if(mobile){
+      ctx.fillRect(mx2,my2,m.r,m.r)
+     }else{
+      ctx.beginPath();ctx.arc(mx2,my2,m.r,0,Math.PI*2);ctx.fill()
+     }
+    }
+    ctx.restore()
+   }
+  }
+
   ctx.save();ctx.translate(mobile&&mix===0?Math.round(-panX):-panX,mobile&&mix===0?Math.round(-panY):-panY);ctx.scale(scale,scale)
   if(t<2500){
    ctx.globalAlpha=smooth(t/1100)*(1-smooth((t-1700)/800))
@@ -297,9 +361,46 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement){
    }
   }
   ctx.restore()
+
+  // Delicate diagonal moonlight sheen drifting softly across the eyes every ~14s.
+  if(!still&&t>10500&&mix<.2){
+   const cycle=(t-10500)%14000
+   if(cycle<2400){
+    const sp=cycle/2400
+    const sx=-width*.7+sp*width*1.4
+    const sh=ctx.createLinearGradient(sx-140,-height*.2,sx+140,height*.2)
+    sh.addColorStop(0,'rgba(210,232,255,0)')
+    sh.addColorStop(.5,`rgba(220,238,255,${(.06*Math.sin(sp*Math.PI)).toFixed(3)})`)
+    sh.addColorStop(1,'rgba(210,232,255,0)')
+    ctx.globalCompositeOperation='screen'
+    ctx.fillStyle=sh;ctx.fillRect(-width/2,-height/2,width,height)
+    ctx.globalCompositeOperation='source-over'
+   }
+  }
+
+  // Sparkling silver tap rings and floating diamond bursts on touch.
+  if(!still&&sparks.length){
+   for(let i=sparks.length-1;i>=0;i--){
+    const sp=sparks[i],age=(now-sp.born)/900
+    if(age>=1){sparks.splice(i,1);continue}
+    const px=sp.x+sp.vx*age,py=sp.y+sp.vy*age+18*age*age
+    const a=(1-age)*(1-age)*.88
+    ctx.fillStyle=`rgba(232,244,255,${a.toFixed(3)})`
+    if(mobile){ctx.fillRect(Math.round(px),Math.round(py),sp.size,sp.size)}
+    else{ctx.beginPath();ctx.arc(px,py,sp.size*(1-age*.4),0,Math.PI*2);ctx.fill()}
+   }
+  }
   for(const tap of taps){
    const a=(now-tap.t)/2000
-   ctx.save();ctx.translate(Math.min(width/2-44,Math.max(44-width/2,tap.x*scale-panX)),tap.y*scale-panY-(still?0:24*a))
+   const tx2=Math.min(width/2-44,Math.max(44-width/2,tap.x*scale-panX))
+   const ty2=tap.y*scale-panY-(still?0:24*a)
+   if(!still&&a<.45){
+    const rp=a/.45
+    ctx.strokeStyle=`rgba(208,230,255,${((1-rp)*(1-rp)*.35).toFixed(3)})`
+    ctx.lineWidth=1.2
+    ctx.beginPath();ctx.arc(tx2,tap.y*scale-panY,10+rp*74,0,Math.PI*2);ctx.stroke()
+   }
+   ctx.save();ctx.translate(tx2,ty2)
    const z=(still?1:.8+.2*smooth(a*8))*Math.min(1,width/540)
    ctx.scale(z,z);ctx.globalAlpha=smooth(a*9)*(1-smooth((a-.7)/.3))
    ctx.font='bold 17px monospace';ctx.textAlign='center';ctx.textBaseline='middle'
@@ -313,12 +414,15 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement){
  canvas.addEventListener('pointermove',pointer);canvas.addEventListener('pointerdown',pointer)
  return ()=>{cancelAnimationFrame(frame);window.removeEventListener('resize',resize);window.removeEventListener('keydown',key);canvas.removeEventListener('pointermove',pointer);canvas.removeEventListener('pointerdown',pointer)}
 }
+
 export default function Eyes(){
  const ref=useRef<HTMLCanvasElement>(null)
  const audioRef=useRef<HTMLAudioElement|null>(null)
  const userMutedRef=useRef(false)
  const fadeTimerRef=useRef<number|null>(null)
  const [soundOn,setSoundOn]=useState(false)
+ const [awaitingUnlock,setAwaitingUnlock]=useState(false)
+ const [ui,setUi]=useState({showCaption:false,zoomed:false})
 
  function fadeIn(audio:HTMLAudioElement,target=.82,duration=4800){
   if(fadeTimerRef.current!==null)clearInterval(fadeTimerRef.current)
@@ -326,7 +430,6 @@ export default function Eyes(){
   const started=performance.now()
   fadeTimerRef.current=window.setInterval(()=>{
    const p=Math.min(1,(performance.now()-started)/duration)
-   // Perceptual curve (p^2.2) swells softly out of silence instead of jumping loud.
    audio.volume=target*Math.pow(p,2.2)
    if(p>=1&&fadeTimerRef.current!==null){clearInterval(fadeTimerRef.current);fadeTimerRef.current=null}
   },30)
@@ -334,75 +437,135 @@ export default function Eyes(){
 
  function startAudio(audio:HTMLAudioElement,restart=false){
   if(userMutedRef.current)return
+  if(!restart&&!audio.paused)return
   if(restart)audio.currentTime=0
   const req=audio.play()
-  if(req)req.then(()=>{setSoundOn(true);fadeIn(audio)}).catch(()=>{setSoundOn(false)})
+  if(req)req.then(()=>{setSoundOn(true);setAwaitingUnlock(false);fadeIn(audio)}).catch(()=>{setSoundOn(false);setAwaitingUnlock(true)})
+ }
+
+ function pauseAudio(audio:HTMLAudioElement){
+  userMutedRef.current=true
+  if(fadeTimerRef.current!==null){clearInterval(fadeTimerRef.current);fadeTimerRef.current=null}
+  audio.pause()
+  setSoundOn(false)
+  setAwaitingUnlock(false)
  }
 
  function toggleSound(e:MouseEvent<HTMLButtonElement>){
   e.stopPropagation()
   const audio=audioRef.current
   if(!audio)return
-  if(!audio.paused&&!userMutedRef.current){
-   userMutedRef.current=true
-   if(fadeTimerRef.current!==null){clearInterval(fadeTimerRef.current);fadeTimerRef.current=null}
-   audio.pause()
-   setSoundOn(false)
-  }else{
-   userMutedRef.current=false
-   startAudio(audio)
-  }
+  if(!audio.paused&&!userMutedRef.current)pauseAudio(audio)
+  else{userMutedRef.current=false;startAudio(audio)}
  }
 
  useEffect(()=>{
-  const audio=new Audio(song)
-  audio.loop=true
-  audio.preload='auto'
-  audio.volume=0
-  audioRef.current=audio
-  startAudio(audio)
+  const audio=audioRef.current
+  if(audio){
+   audio.loop=true
+   audio.volume=0
+   startAudio(audio)
+  }
 
   const unlock=()=>{
-   if(!userMutedRef.current&&audio.paused)startAudio(audio)
+   const a=audioRef.current
+   if(a&&!userMutedRef.current&&a.paused)startAudio(a)
+  }
+  const onVis=()=>{
+   if(document.visibilityState==='visible')unlock()
   }
   const onKey=(e:KeyboardEvent)=>{
    if(e.metaKey||e.ctrlKey||e.altKey)return
+   const a=audioRef.current
+   if(!a)return
    const k=e.key.toLowerCase()
    if(k==='m'&&!e.repeat){
-    if(!audio.paused&&!userMutedRef.current){
-     userMutedRef.current=true
-     if(fadeTimerRef.current!==null){clearInterval(fadeTimerRef.current);fadeTimerRef.current=null}
-     audio.pause()
-     setSoundOn(false)
-    }else{
-     userMutedRef.current=false
-     startAudio(audio)
-    }
+    if(!a.paused&&!userMutedRef.current)pauseAudio(a)
+    else{userMutedRef.current=false;startAudio(a)}
    }else if(k==='r'&&!e.repeat&&!userMutedRef.current){
-    startAudio(audio,true)
+    startAudio(a,true)
+   }else{
+    unlock()
    }
   }
-  window.addEventListener('pointerdown',unlock)
+  window.addEventListener('pointerdown',unlock,{passive:true})
+  window.addEventListener('touchstart',unlock,{passive:true})
+  window.addEventListener('click',unlock,{passive:true})
+  window.addEventListener('focus',unlock)
   window.addEventListener('keydown',onKey)
+  document.addEventListener('visibilitychange',onVis)
 
   const img=new Image()
   let stop:(()=>void)|undefined
-  img.onload=()=>{if(ref.current)stop=play(ref.current,img)}
+  img.onload=()=>{if(ref.current)stop=play(ref.current,img,setUi)}
   img.src=photo
   return ()=>{
    img.onload=null
    stop?.()
    window.removeEventListener('pointerdown',unlock)
+   window.removeEventListener('touchstart',unlock)
+   window.removeEventListener('click',unlock)
+   window.removeEventListener('focus',unlock)
    window.removeEventListener('keydown',onKey)
+   document.removeEventListener('visibilitychange',onVis)
    if(fadeTimerRef.current!==null){clearInterval(fadeTimerRef.current);fadeTimerRef.current=null}
-   audio.pause()
-   audio.src=''
-   audioRef.current=null
+   if(audio){audio.pause()}
   }
  },[])
 
  return <>
-  <canvas ref={ref} style={{position:'fixed',inset:0,width:'100%',height:'100%',touchAction:'none',background:'black',imageRendering:typeof window!=='undefined'&&(window.innerWidth<640||window.innerHeight>window.innerWidth*1.15)?'pixelated':'auto'}} aria-label="Joshitha word portrait. Tap to zoom into the names. Tap again or press Escape to zoom out. Press R to replay. Press M to mute or unmute."/>
+  <style>{`
+   @keyframes joshBar1{0%,100%{transform:scaleY(.35)}50%{transform:scaleY(1)}}
+   @keyframes joshBar2{0%,100%{transform:scaleY(.9)}50%{transform:scaleY(.3)}}
+   @keyframes joshBar3{0%,100%{transform:scaleY(.5)}50%{transform:scaleY(1)}}
+   @keyframes joshPulse{0%,100%{opacity:.45}50%{opacity:.95}}
+  `}</style>
+  <audio ref={audioRef} src={song} autoPlay loop playsInline preload="auto" style={{display:'none'}}/>
+  <canvas
+   ref={ref}
+   style={{
+    position:'fixed',inset:0,width:'100%',height:'100%',touchAction:'none',background:'black',
+    imageRendering:typeof window!=='undefined'&&(window.innerWidth<640||window.innerHeight>window.innerWidth*1.15)?'pixelated':'auto'
+   }}
+   aria-label="Joshitha word portrait. Tap to zoom into the names. Tap again or press Escape to zoom out. Press R to replay. Press M to mute or unmute."
+  />
+  {/* Delicate poetic whisper beneath the eyes once formed */}
+  <div
+   aria-hidden="true"
+   style={{
+    position:'fixed',left:0,right:0,bottom:'clamp(28px,8vh,74px)',
+    textAlign:'center',pointerEvents:'none',zIndex:5,
+    fontFamily:'Georgia,serif',fontStyle:'italic',
+    fontSize:'clamp(11px,2.2vw,14px)',letterSpacing:'.22em',
+    color:'rgba(218,232,255,.52)',
+    textShadow:'0 0 18px rgba(155,200,255,.35)',
+    opacity:ui.showCaption?1:0,
+    transform:ui.showCaption?'translateY(0)':'translateY(8px)',
+    transition:'opacity 1.8s ease, transform 1.8s ease'
+   }}
+  >
+   every letter is your name.
+  </div>
+  {/* Subtle autoplay-blocked hint (disappears immediately when sound plays) */}
+  {awaitingUnlock&&!soundOn&&(
+   <div
+    aria-hidden="true"
+    style={{
+     position:'fixed',left:'50%',bottom:18,transform:'translateX(-50%)',
+     pointerEvents:'none',zIndex:8,
+     fontFamily:'monospace',fontSize:11,letterSpacing:'.16em',textTransform:'lowercase',
+     color:'rgba(216,232,255,.78)',
+     padding:'6px 14px',borderRadius:999,
+     border:'1px solid rgba(196,220,255,.22)',
+     background:'rgba(6,10,18,.58)',
+     backdropFilter:'blur(8px)',WebkitBackdropFilter:'blur(8px)',
+     animation:'joshPulse 2.4s ease-in-out infinite'
+    }}
+   >
+    tap anywhere for sound
+   </div>
+  )}
+  {/* Minimal animated sound toggle */}
   <button
    type="button"
    onClick={toggleSound}
@@ -412,22 +575,22 @@ export default function Eyes(){
    style={{
     position:'fixed',right:16,bottom:16,zIndex:10,
     width:38,height:38,borderRadius:'50%',
-    border:'1px solid rgba(208,226,255,0.22)',
-    background:'rgba(8,10,16,0.52)',
+    border:'1px solid rgba(208,226,255,0.24)',
+    background:'rgba(8,10,16,0.54)',
     backdropFilter:'blur(8px)',WebkitBackdropFilter:'blur(8px)',
-    color:'rgba(232,242,255,0.88)',
+    color:'rgba(232,242,255,0.9)',
     display:'grid',placeItems:'center',cursor:'pointer',
-    padding:0,opacity:soundOn?.58:.82,transition:'opacity .2s ease'
+    padding:0,opacity:soundOn?.72:.88,transition:'opacity .2s ease'
    }}
    onMouseEnter={e=>{e.currentTarget.style.opacity='1'}}
-   onMouseLeave={e=>{e.currentTarget.style.opacity=soundOn?'.58':'.82'}}
+   onMouseLeave={e=>{e.currentTarget.style.opacity=soundOn?'.72':'.88'}}
   >
    {soundOn?(
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-     <path d="M11 5 6 9H2v6h4l5 4V5Z"/>
-     <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
-     <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
-    </svg>
+    <span style={{display:'inline-flex',alignItems:'flex-end',gap:2.5,height:13}} aria-hidden="true">
+     <span style={{width:2.2,height:11,borderRadius:2,background:'currentColor',transformOrigin:'bottom',animation:'joshBar1 .95s ease-in-out infinite'}}/>
+     <span style={{width:2.2,height:13,borderRadius:2,background:'currentColor',transformOrigin:'bottom',animation:'joshBar2 .78s ease-in-out infinite'}}/>
+     <span style={{width:2.2,height:9,borderRadius:2,background:'currentColor',transformOrigin:'bottom',animation:'joshBar3 1.1s ease-in-out infinite'}}/>
+    </span>
    ):(
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
      <path d="M11 5 6 9H2v6h4l5 4V5Z"/>
