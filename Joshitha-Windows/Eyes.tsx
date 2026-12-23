@@ -77,8 +77,8 @@ function portrait(img:HTMLImageElement){
  return {field,update,tone,buf}
 }
 
-// Extended cinematic timeline so the full-screen building animation lasts several seconds.
-const T_SETTLED=10600
+// Medium-paced timeline (~8.2s total): not too rushed, not too long.
+const T_SETTLED=8200
 
 function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCaption:boolean,zoomed:boolean})=>void){
  const ctx=canvas.getContext('2d')!,{field,update,tone,buf}=portrait(img)
@@ -97,7 +97,7 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCap
  grid.scale(2,2);layer.scale(2,2)
  let seed=42
  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
- type Part={x:number,y:number,w:number,h:number,ox:number,oy:number,rx:number,ry:number,delay:number}
+ type Part={x:number,y:number,w:number,h:number,ox:number,oy:number,rx:number,ry:number,outDelay:number,buildDelay:number}
  const particles:Part[]=[]
  for(let y=4,row=0;y<H;y+=6,row++){
    for(let x=12+(row%2)*12;x<W-8;x+=24){
@@ -105,21 +105,24 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCap
     const fine=Math.abs(tone[index-6]-tone[index+6])>.16||Math.abs(tone[index-7092]-tone[index+7092])>.16
     const parts=fine?2:1
     for(let j=0;j<parts;j++){
+     const px=x+(j-(parts-1)/2)*12
      const o=origins[Math.floor(rand()*origins.length)]
      const a=rand()*Math.PI*2
      const dist=.24+Math.sqrt(rand())*.74
+     // Normalized distance from center: 0 = middle, 1 = outer frame edge.
+     // Edges build FIRST (small buildDelay), middle section locks in LAST!
+     const edgeNorm=sat(Math.hypot((px-550)/550,(y-228)/228)/1.12)
      const p:Part={
-      x:x+(j-(parts-1)/2)*12,
+      x:px,
       y,
       w:24/parts,
       h:fine?4.6:5.85,
       ox:o%W,
       oy:Math.floor(o/W),
-      // Normalized full-viewport scatter direction so words spread over the entire screen
-      // on mobile, tablet, and laptop regardless of aspect ratio.
       rx:Math.cos(a)*dist,
       ry:Math.sin(a)*dist,
-      delay:rand()*.72
+      outDelay:rand()*.42,
+      buildDelay:(1-edgeNorm)*.76+rand()*.18
      }
      particles.push(p)
      grid.drawImage(sprites[parts-1].canvas,p.x-p.w/2,y-p.h/2,p.w,p.h)
@@ -127,21 +130,55 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCap
    }
  }
  let width=0,height=0,s=1,dpr=1,mobile=false
+ type Drop={x:number,y:number,len:number,speed:number,alpha:number,size:number}
+ type Star={x:number,y:number,size:number,phase:number,speed:number,hero:boolean,tint:string,baseAlpha:number}
  type Spark={x:number,y:number,vx:number,vy:number,size:number,born:number}
- const sparks:Spark[]=[]
+ let drops:Drop[]=[],stars:Star[]=[],sparks:Spark[]=[]
+ function initAmbient(){
+  // Small delicate pixel rain behind the intro/building animation (stops once formed).
+  const rainCount=mobile?Math.max(28,Math.round(width/13)):Math.max(46,Math.round(width/26))
+  drops=Array.from({length:rainCount},()=>{
+   const z=.35+rand()*.65
+   return {
+    x:Math.round(rand()*width),
+    y:-rand()*height*.8,
+    len:Math.round(14+z*(mobile?34:42)),
+    speed:110+z*190,
+    alpha:.1+z*.26,
+    size:z>.74?2:1
+   }
+  })
+  // Glowing twinkling stars that emerge behind the portrait after the rain stops.
+  const starCount=mobile?66:88
+  const tints=['244,249,255','196,222,255','255,248,234','214,234,255']
+  stars=Array.from({length:starCount},(_,i)=>{
+   const hero=i<(mobile?16:24)
+   return {
+    x:rand()*width,
+    y:rand()*height,
+    size:hero?(mobile?3+rand()*2.5:3.5+rand()*4):(mobile?(rand()>.55?2:1):(1+rand()*1.5)),
+    phase:rand()*Math.PI*2,
+    speed:.0014+rand()*.0026,
+    hero,
+    tint:tints[Math.floor(rand()*tints.length)],
+    baseAlpha:hero?(.58+rand()*.4):(.3+rand()*.46)
+   }
+  })
+ }
  function resize(){
   width=innerWidth;height=innerHeight;dpr=Math.min(3,devicePixelRatio||1)
   mobile=width<640||height>width*1.15
   canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr)
   canvas.style.imageRendering=mobile?'pixelated':'auto'
-  // Keep portrait comfortably proportioned in the middle on every screen size & aspect ratio.
-  const fitW=mobile?width*.96:Math.min(width*.84,1220)
+  // Proportionally centered on every screen size & aspect ratio.
+  const fitW=mobile?width*.95:Math.min(width*.84,1220)
   const fitH=mobile?height*.62:Math.min(height*.72,560)
   s=Math.min(fitW/W,fitH/H)
+  initAmbient()
  }
  resize()
  const taps:{x:number,y:number,t:number}[]=[]
- let cached=false;let start=performance.now(),last=start,frame=0,gx=0,gy=0,tx=0,ty=0,until=-1,blinkAt=11300,nextLook=10800,mx=0,my=0
+ let cached=false;let start=performance.now(),last=start,frame=0,gx=0,gy=0,tx=0,ty=0,until=-1,blinkAt=8950,nextLook=8500,mx=0,my=0
  let zoomed=false,focusX=0,focusY=0,progress=0,lastCaption=false,lastZoomEmit=false
  function spawnSparks(sx:number,sy:number,now:number){
   for(let i=0;i<14;i++){
@@ -172,37 +209,120 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCap
  function key(e:KeyboardEvent){
   if(e.key==='Escape'){toggleZoom(false);taps.length=0}
   if(e.key.toLowerCase()==='r'&&!e.repeat){
-   toggleZoom(false);progress=0;cached=false;start=performance.now();taps.length=0;sparks.length=0;blinkAt=11300;nextLook=10800;gx=gy=mx=my=0;until=-1;update(0,0,0)
+   toggleZoom(false);progress=0;cached=false;start=performance.now();taps.length=0;sparks.length=0;blinkAt=8950;nextLook=8500;gx=gy=mx=my=0;until=-1;update(0,0,0);initAmbient()
+  }
+ }
+ function drawStar(sx:number,sy:number,size:number,rgb:string,a:number,hero:boolean){
+  if(a<.015)return
+  const rx=mobile?Math.round(sx):sx,ry=mobile?Math.round(sy):sy
+  if(!hero){
+   ctx.fillStyle=`rgba(${rgb},${a.toFixed(3)})`
+   if(mobile){ctx.fillRect(rx,ry,size,size)}
+   else{ctx.beginPath();ctx.arc(rx,ry,size,0,Math.PI*2);ctx.fill()}
+   return
+  }
+  const glow=ctx.createRadialGradient(rx,ry,0,rx,ry,size*2.6)
+  glow.addColorStop(0,`rgba(${rgb},${(a*.76).toFixed(3)})`)
+  glow.addColorStop(.4,`rgba(${rgb},${(a*.24).toFixed(3)})`)
+  glow.addColorStop(1,`rgba(${rgb},0)`)
+  ctx.fillStyle=glow
+  ctx.beginPath();ctx.arc(rx,ry,size*2.6,0,Math.PI*2);ctx.fill()
+  ctx.fillStyle=`rgba(${rgb},${Math.min(1,a*1.08).toFixed(3)})`
+  if(mobile){
+   const arm=Math.max(3,Math.round(size))
+   ctx.fillRect(rx-arm,ry,arm*2+1,1)
+   ctx.fillRect(rx,ry-arm,1,arm*2+1)
+   ctx.fillStyle=`rgba(255,255,255,${Math.min(1,a*1.2).toFixed(3)})`
+   ctx.fillRect(rx,ry,1,1)
+  }else{
+   const arm=size*1.7,w=Math.max(.7,size*.16)
+   ctx.beginPath()
+   ctx.moveTo(rx,ry-arm);ctx.lineTo(rx+w,ry-w)
+   ctx.lineTo(rx+arm,ry);ctx.lineTo(rx+w,ry+w)
+   ctx.lineTo(rx,ry+arm);ctx.lineTo(rx-w,ry+w)
+   ctx.lineTo(rx-arm,ry);ctx.lineTo(rx-w,ry-w)
+   ctx.closePath();ctx.fill()
   }
  }
  function draw(now:number){
-  const still=reduced.matches,t=still?T_SETTLED+2000:now-start,dt=Math.min(80,now-last)
+  const still=reduced.matches,t=still?T_SETTLED+2000:now-start,dt=Math.min(80,now-last),dtSec=dt/1000
   last=now
   ctx.setTransform(dpr,0,0,dpr,width*dpr/2,height*dpr/2)
-  // Pure clean black background (no rain, no stars, no background themes).
   ctx.fillStyle='black';ctx.fillRect(-width/2,-height/2,width,height)
   progress=still?Number(zoomed):sat(progress+(zoomed?1:-1)*dt/680)
   const mix=smooth(progress),scale=s+(Math.max(4.4,s*3)-s)*mix
   ctx.imageSmoothingEnabled=!mobile||mix>0
   const panX=focusX*(scale-s*(1-mix)),panY=focusY*(scale-s*(1-mix))
 
-  const showCap=t>T_SETTLED+1200&&!zoomed
+  const showCap=t>T_SETTLED+1100&&!zoomed
   if(showCap!==lastCaption||zoomed!==lastZoomEmit){
    lastCaption=showCap;lastZoomEmit=zoomed
    onState?.({showCaption:showCap,zoomed})
   }
 
-  // 0 -> 2.8s: Large glowing JOSHITHA word dead center in the viewport.
-  if(t<2800){
+  // Soft starlit background glow rising right after the animation & pixel rain finish.
+  if(t>T_SETTLED-1100){
+   const glowIn=(still?1:smooth((t-(T_SETTLED-1100))/2000))*(1-.45*mix)
+   const breath=.5+.5*Math.sin(t*.0011)
+   const auraR=Math.max(width,height)*.6
+   const aura=ctx.createRadialGradient(0,0,auraR*.05,0,0,auraR)
+   aura.addColorStop(0,`rgba(26,48,88,${(.2+.07*breath)*glowIn})`)
+   aura.addColorStop(.52,`rgba(11,22,44,${(.09+.03*breath)*glowIn})`)
+   aura.addColorStop(1,'rgba(0,0,0,0)')
+   ctx.fillStyle=aura;ctx.fillRect(-width/2,-height/2,width,height)
+  }
+
+  // Small crisp pixel rain behind the animation ONLY (fades out & stops at T_SETTLED).
+  if(!still&&t<T_SETTLED&&drops.length){
+   const rainFade=1-smooth((t-(T_SETTLED-1300))/1300)
+   if(rainFade>.01){
+    ctx.save()
+    const segs=4
+    for(const d of drops){
+     d.y+=d.speed*dtSec
+     if(d.y-d.len>height){d.y=-rand()*height*.3;d.x=Math.round(rand()*width)}
+     const rx=Math.round(d.x-width/2)
+     const ry=Math.round(d.y-height/2)
+     const a=d.alpha*rainFade
+     if(a<.01)continue
+     const segH=Math.max(2,Math.round(d.len/segs))
+     for(let i=0;i<segs;i++){
+      const f=1-i/segs
+      ctx.fillStyle=`rgba(196,222,255,${(a*f*.82).toFixed(3)})`
+      ctx.fillRect(rx,ry-(i+1)*segH,d.size,segH)
+     }
+     ctx.fillStyle=`rgba(242,248,255,${Math.min(.92,a*2.3).toFixed(3)})`
+     ctx.fillRect(rx,ry,d.size,d.size)
+    }
+    ctx.restore()
+   }
+  }
+
+  // Glowing twinkling stars emerge behind the portrait after the pixel rain stops.
+  if(t>T_SETTLED-900&&stars.length){
+   const starFadeIn=(still?1:smooth((t-(T_SETTLED-900))/2000))*(1-.72*mix)
+   if(starFadeIn>.01){
+    ctx.save()
+    ctx.globalCompositeOperation='screen'
+    for(const st of stars){
+     const twinkle=still?.75:(st.hero?(.22+.78*Math.pow(.5+.5*Math.sin(t*st.speed+st.phase),2.5)):(.3+.7*(.5+.5*Math.sin(t*st.speed+st.phase))))
+     drawStar(st.x-width/2,st.y-height/2,st.size,st.tint,st.baseAlpha*twinkle*starFadeIn,st.hero)
+    }
+    ctx.restore()
+   }
+  }
+
+  // 0 -> 2.2s: Large glowing JOSHITHA word dead center.
+  if(t<2200){
    ctx.save();ctx.scale(s,s)
-   ctx.globalAlpha=smooth(t/1200)*(1-smooth((t-2000)/800))
+   ctx.globalAlpha=smooth(t/950)*(1-smooth((t-1500)/700))
    ctx.shadowColor='#adcfff';ctx.shadowBlur=22*s
    ctx.drawImage(title.canvas,-550,-228);ctx.shadowBlur=0;ctx.globalAlpha=1
    ctx.restore()
   }
 
   while(taps.length&&now-taps[0].t>2000)taps.shift()
-  if(t>1850){
+  if(t>1550){
    if(t>T_SETTLED){
     if(t>nextLook){
      if(rand()<.35){mx=0;my=0}
@@ -245,15 +365,15 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCap
     ctx.restore()
     cached=false
    }else if(t<T_SETTLED){
-    // Unclipped full-screen shatter from centered JOSHITHA, returning smoothly to the eyes.
-    const ang=tilt*smooth((t-4900)/4900)
+    // Medium-paced full-screen scatter returning EDGES FIRST, then building the MIDDLE section.
+    const ang=tilt*smooth((t-3800)/4200)
     const cosA=Math.cos(ang),sinA=Math.sin(ang)
     const spreadX=width*.46,spreadY=height*.46
-    const flyAlphaFade=1-smooth((t-8600)/1600)
+    const flyAlphaFade=1-smooth((t-6900)/1250)
     if(flyAlphaFade>.01){
      for(const p of particles){
-      const u=smooth((t-1900-p.delay*1100)/2900)
-      const v=smooth((t-4150-p.delay*1750)/4600)
+      const u=smooth((t-1600-p.outDelay*650)/1950)
+      const v=smooth((t-3300-p.buildDelay*2050)/2750)
       const oxS=(p.ox-550)*s,oyS=(p.oy-228)*s
       const lx=p.x-550,ly=p.y-228
       const txS=(lx*cosA-ly*sinA)*s
@@ -263,24 +383,38 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCap
       const z=.35+.65*smooth(u*3)
       const pw=Math.max(10,p.w*s*z*(1+.28*(1-v)))
       const ph=Math.max(4,p.h*s*z*(1+.28*(1-v)))
-      ctx.globalAlpha=smooth((t-1880-p.delay*1050)/380)*(.58+.42*v)*flyAlphaFade
+      ctx.globalAlpha=smooth((t-1580-p.outDelay*650)/320)*(.58+.42*v)*flyAlphaFade
       ctx.drawImage(sprites[p.w===24?0:1].canvas,sx-pw/2,sy-ph/2,pw,ph)
      }
      ctx.globalAlpha=1
     }
-    if(t>5200){
+    // Materialize the luminance-mapped portrait inward: OUTER EDGES first -> MIDDLE last!
+    if(t>4100){
+     const buildP=smooth((t-4100)/3900)
      layer.save()
      layer.clearRect(0,0,W,H)
      layer.drawImage(grid.canvas,0,0,W,H)
      layer.globalCompositeOperation='source-atop'
-     layer.globalAlpha=smooth((t-5200)/900);layer.fillStyle='#cfdeee';layer.fillRect(0,0,W,H)
-     layer.globalAlpha=smooth((t-5600)/4400)
+     layer.globalAlpha=smooth((t-4100)/750);layer.fillStyle='#cfdeee';layer.fillRect(0,0,W,H)
+     layer.globalAlpha=smooth((t-4400)/3600)
      layer.drawImage(field.canvas,0,0)
+     // Inverted expanding-inward radial mask: edges appear first, center fills in last.
+     if(buildP<.995){
+      layer.globalAlpha=1
+      layer.globalCompositeOperation='destination-in'
+      const maxR=660
+      const holeR=maxR*(1-buildP)
+      const m=layer.createRadialGradient(550,228,Math.max(0,holeR-150),550,228,holeR+110)
+      m.addColorStop(0,'rgba(0,0,0,0)')
+      m.addColorStop(1,'rgba(0,0,0,1)')
+      layer.fillStyle=m
+      layer.fillRect(0,0,W,H)
+     }
      layer.globalAlpha=1;layer.globalCompositeOperation='source-over'
      layer.restore()
      ctx.save()
      ctx.translate(drawTX,drawTY);ctx.scale(s,s);ctx.rotate(ang)
-     ctx.globalAlpha=smooth((t-5200)/3200)
+     ctx.globalAlpha=smooth((t-4100)/1600)
      ctx.drawImage(layer.canvas,-550,-228,W,H)
      ctx.restore()
     }
