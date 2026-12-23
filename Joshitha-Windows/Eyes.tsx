@@ -79,6 +79,8 @@ function portrait(img:HTMLImageElement){
 function play(canvas:HTMLCanvasElement,img:HTMLImageElement){
  const ctx=canvas.getContext('2d')!,{field,update,tone,buf}=portrait(img)
  const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+ // Start with both eyes softly closed so they slowly awaken right after forming.
+ if(!reduced.matches)update(0,0,1)
  const title=surface(W,H)
  title.font='600 144px Georgia,serif';title.textAlign='center';title.textBaseline='middle'
  title.fillStyle='white';title.fillText(name,550,234)
@@ -115,7 +117,7 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement){
  }
  resize()
  const taps:{x:number,y:number,t:number}[]=[]
- let cached=false;let start=performance.now(),last=start,frame=0,gx=0,gy=0,tx=0,ty=0,until=-1,blinkAt=8850,nextLook=8200,mx=0,my=0
+ let cached=false;let start=performance.now(),last=start,frame=0,gx=0,gy=0,tx=0,ty=0,until=-1,blinkAt=12400,nextLook=10500,mx=0,my=0
  let zoomed=false,focusX=0,focusY=0,progress=0
  function toggleZoom(active:boolean){
    zoomed=active
@@ -131,13 +133,13 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement){
   if(e.type==='pointerdown'&&Math.abs(x)<=550&&Math.abs(y)<228){
     focusX=x;focusY=y;toggleZoom(true)
     taps.push({x,y,t:now});if(taps.length>6)taps.shift()
-    if(blinkAt>now-start+600)blinkAt=now-start+360
+    if(now-start>=9750&&blinkAt>now-start+600)blinkAt=now-start+360
   }
  }
  function key(e:KeyboardEvent){
   if(e.key==='Escape'){toggleZoom(false);taps.length=0}
   if(e.key.toLowerCase()==='r'&&!e.repeat){
-   toggleZoom(false);progress=0;cached=false;start=performance.now();taps.length=0;blinkAt=8850;nextLook=8200;gx=gy=mx=my=0;until=-1;update(0,0,0)
+   toggleZoom(false);progress=0;cached=false;start=performance.now();taps.length=0;blinkAt=12400;nextLook=10500;gx=gy=mx=my=0;until=-1;update(0,0,reduced.matches?0:1)
   }
  }
  function draw(now:number){
@@ -157,9 +159,16 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement){
   while(taps.length&&now-taps[0].t>2000)taps.shift()
   if(t>1580){
    if(t>7550){
-    if(t>nextLook){mx=(rand()-.5)*5;my=(rand()-.5)*2;nextLook=t+500+rand()*1550}
-    if(t>blinkAt+290)blinkAt=t+3200+rand()*3550
-    const b=t-blinkAt,blink=b<100?smooth(b/100):1-smooth((b-100)/190)
+    let blink=0
+    if(t<9750){
+     // Slow cinematic eyes-opening awakening (matching the new reference video).
+     blink=1-smooth((t-7550)/2200)
+    }else{
+     if(t>nextLook){mx=(rand()-.5)*5;my=(rand()-.5)*2;nextLook=t+700+rand()*1650}
+     if(t>blinkAt+400)blinkAt=t+3400+rand()*3400
+     const b=t-blinkAt
+     blink=b<130?smooth(b/130):1-smooth((b-130)/270)
+    }
     const ease=1-Math.exp(-dt/(now<until?86:175))
     gx+=((now<until?tx:mx)-gx)*ease;gy+=((now<until?ty:my)-gy)*ease
     update(still?0:gx,still?0:gy,still?0:blink*.995)
