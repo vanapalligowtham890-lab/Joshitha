@@ -421,7 +421,6 @@ export default function Eyes(){
  const userMutedRef=useRef(false)
  const fadeTimerRef=useRef<number|null>(null)
  const [soundOn,setSoundOn]=useState(false)
- const [awaitingUnlock,setAwaitingUnlock]=useState(false)
  const [ui,setUi]=useState({showCaption:false,zoomed:false})
 
  function fadeIn(audio:HTMLAudioElement,target=.82,duration=4800){
@@ -440,7 +439,7 @@ export default function Eyes(){
   if(!restart&&!audio.paused)return
   if(restart)audio.currentTime=0
   const req=audio.play()
-  if(req)req.then(()=>{setSoundOn(true);setAwaitingUnlock(false);fadeIn(audio)}).catch(()=>{setSoundOn(false);setAwaitingUnlock(true)})
+  if(req)req.then(()=>{setSoundOn(true);fadeIn(audio)}).catch(()=>{setSoundOn(false)})
  }
 
  function pauseAudio(audio:HTMLAudioElement){
@@ -448,7 +447,6 @@ export default function Eyes(){
   if(fadeTimerRef.current!==null){clearInterval(fadeTimerRef.current);fadeTimerRef.current=null}
   audio.pause()
   setSoundOn(false)
-  setAwaitingUnlock(false)
  }
 
  function toggleSound(e:MouseEvent<HTMLButtonElement>){
@@ -518,7 +516,6 @@ export default function Eyes(){
    @keyframes joshBar1{0%,100%{transform:scaleY(.35)}50%{transform:scaleY(1)}}
    @keyframes joshBar2{0%,100%{transform:scaleY(.9)}50%{transform:scaleY(.3)}}
    @keyframes joshBar3{0%,100%{transform:scaleY(.5)}50%{transform:scaleY(1)}}
-   @keyframes joshPulse{0%,100%{opacity:.45}50%{opacity:.95}}
   `}</style>
   <audio ref={audioRef} src={song} autoPlay loop playsInline preload="auto" style={{display:'none'}}/>
   <canvas
@@ -546,25 +543,6 @@ export default function Eyes(){
   >
    every letter is your name.
   </div>
-  {/* Subtle autoplay-blocked hint (disappears immediately when sound plays) */}
-  {awaitingUnlock&&!soundOn&&(
-   <div
-    aria-hidden="true"
-    style={{
-     position:'fixed',left:'50%',bottom:18,transform:'translateX(-50%)',
-     pointerEvents:'none',zIndex:8,
-     fontFamily:'monospace',fontSize:11,letterSpacing:'.16em',textTransform:'lowercase',
-     color:'rgba(216,232,255,.78)',
-     padding:'6px 14px',borderRadius:999,
-     border:'1px solid rgba(196,220,255,.22)',
-     background:'rgba(6,10,18,.58)',
-     backdropFilter:'blur(8px)',WebkitBackdropFilter:'blur(8px)',
-     animation:'joshPulse 2.4s ease-in-out infinite'
-    }}
-   >
-    tap anywhere for sound
-   </div>
-  )}
   {/* Minimal animated sound toggle */}
   <button
    type="button"
