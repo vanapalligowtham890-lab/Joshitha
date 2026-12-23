@@ -76,10 +76,10 @@ function portrait(img:HTMLImageElement){
  return {field,update,tone,buf}
 }
 
-// Extended cinematic timeline so the building animation lasts several seconds.
+// Extended cinematic timeline so the full-screen building animation lasts several seconds.
 const T_SETTLED=10600
 
-function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCaption:boolean,zoomed:boolean,captionTop:number|null})=>void){
+function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCaption:boolean,zoomed:boolean})=>void){
  const ctx=canvas.getContext('2d')!,{field,update,tone,buf}=portrait(img)
  const reduced=matchMedia('(prefers-reduced-motion: reduce)')
  const title=surface(W,H)
@@ -96,21 +96,36 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCap
  grid.scale(2,2);layer.scale(2,2)
  let seed=42
  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
- const particles:Record<"x"|"y"|"w"|"h"|"ox"|"oy"|"vx"|"vy"|"delay",number>[]=[]
+ type Part={x:number,y:number,w:number,h:number,ox:number,oy:number,rx:number,ry:number,delay:number}
+ const particles:Part[]=[]
  for(let y=4,row=0;y<H;y+=6,row++){
    for(let x=12+(row%2)*12;x<W-8;x+=24){
     const index=(y+140)*1182+x+40
     const fine=Math.abs(tone[index-6]-tone[index+6])>.16||Math.abs(tone[index-7092]-tone[index+7092])>.16
     const parts=fine?2:1
     for(let j=0;j<parts;j++){
-     const o=origins[Math.floor(rand()*origins.length)],a=rand()*Math.PI*2,r=80+rand()*400
-     const p={x:x+(j-(parts-1)/2)*12,y,w:24/parts,h:fine?4.6:5.85,ox:o%W,oy:Math.floor(o/W),vx:r*Math.cos(a),vy:r*.72*Math.sin(a),delay:rand()*.72}
+     const o=origins[Math.floor(rand()*origins.length)]
+     const a=rand()*Math.PI*2
+     const dist=.24+Math.sqrt(rand())*.74
+     const p:Part={
+      x:x+(j-(parts-1)/2)*12,
+      y,
+      w:24/parts,
+      h:fine?4.6:5.85,
+      ox:o%W,
+      oy:Math.floor(o/W),
+      // Normalized full-viewport scatter direction so words spread over the entire screen
+      // on mobile, tablet, and laptop regardless of aspect ratio.
+      rx:Math.cos(a)*dist,
+      ry:Math.sin(a)*dist,
+      delay:rand()*.72
+     }
      particles.push(p)
      grid.drawImage(sprites[parts-1].canvas,p.x-p.w/2,y-p.h/2,p.w,p.h)
     }
    }
  }
- let width=0,height=0,s=1,dpr=1,mobile=false,baseOffsetY=0,captionTop:number|null=null
+ let width=0,height=0,s=1,dpr=1,mobile=false
  type Drop={x:number,y:number,len:number,speed:number,alpha:number,size:number,charIdx:number,isWord:boolean}
  type Star={x:number,y:number,size:number,phase:number,speed:number,hero:boolean,tint:string,baseAlpha:number}
  type Mote={x:number,y:number,vx:number,vy:number,r:number,phase:number,alpha:number}
@@ -131,7 +146,6 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCap
     isWord:rand()<.34
    }
   })
-  // Shining background stars that emerge after the rain clears.
   const starCount=mobile?62:78
   const tints=['244,249,255','196,222,255','255,248,232','214,234,255']
   stars=Array.from({length:starCount},(_,i)=>{
@@ -163,17 +177,17 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCap
   mobile=width<640||height>width*1.15
   canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr)
   canvas.style.imageRendering=mobile?'pixelated':'auto'
-  s=mobile?Math.min(width/W,height/H):Math.min(width/W,height/(H+50))
-  // Anchor the portrait near the top on mobile instead of the middle of the screen.
-  const topPad=Math.round(Math.max(24,Math.min(72,height*.075)))
-  baseOffsetY=mobile?(-height/2+topPad+(H*s)/2):0
-  captionTop=mobile?Math.round(topPad+H*s+22):null
+  // Keep portrait comfortably proportioned in the middle on every screen size & aspect ratio
+  // (never stretched edge-to-edge on wide laptops or tablets).
+  const fitW=mobile?width*.96:Math.min(width*.84,1220)
+  const fitH=mobile?height*.62:Math.min(height*.72,560)
+  s=Math.min(fitW/W,fitH/H)
   initAmbient()
  }
  resize()
  const taps:{x:number,y:number,t:number}[]=[]
  let cached=false;let start=performance.now(),last=start,frame=0,gx=0,gy=0,tx=0,ty=0,until=-1,blinkAt=11300,nextLook=10800,mx=0,my=0
- let zoomed=false,focusX=0,focusY=0,progress=0,lastCaption=false,lastZoomEmit=false,lastCapTop:number|null=null
+ let zoomed=false,focusX=0,focusY=0,progress=0,lastCaption=false,lastZoomEmit=false
  function spawnSparks(sx:number,sy:number,now:number){
   for(let i=0;i<14;i++){
    const a=Math.PI*2*i/14+(rand()-.5)*.35
@@ -190,7 +204,7 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCap
  function pointer(e:PointerEvent){
   const now=performance.now()
   if(!reduced.matches&&now-start<T_SETTLED+50)return
-  const x=(e.clientX-width/2)/s,y=(e.clientY-height/2-baseOffsetY)/s
+  const x=(e.clientX-width/2)/s,y=(e.clientY-height/2)/s
   tx=Math.tanh(x/300)*11;ty=Math.tanh(y/220)*4.5;until=now+1400
   if(e.type==='pointerdown'&&zoomed){toggleZoom(false);taps.length=0;return}
   if(e.type==='pointerdown'&&Math.abs(x)<=550&&Math.abs(y)<228){
@@ -215,14 +229,12 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCap
    return
   }
   const rx=mobile?Math.round(sx):sx,ry=mobile?Math.round(sy):sy
-  // Soft outer star halo
   const glow=ctx.createRadialGradient(rx,ry,0,rx,ry,size*2.4)
   glow.addColorStop(0,`rgba(${rgb},${(a*.72).toFixed(3)})`)
   glow.addColorStop(.4,`rgba(${rgb},${(a*.22).toFixed(3)})`)
   glow.addColorStop(1,`rgba(${rgb},0)`)
   ctx.fillStyle=glow
   ctx.beginPath();ctx.arc(rx,ry,size*2.4,0,Math.PI*2);ctx.fill()
-  // 4-point twinkling star rays
   ctx.fillStyle=`rgba(${rgb},${Math.min(1,a*1.05).toFixed(3)})`
   if(mobile){
    const arm=Math.max(3,Math.round(size))
@@ -248,26 +260,24 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCap
   progress=still?Number(zoomed):sat(progress+(zoomed?1:-1)*dt/680)
   const mix=smooth(progress),scale=s+(Math.max(4.4,s*3)-s)*mix
   ctx.imageSmoothingEnabled=!mobile||mix>0
-  const originY=baseOffsetY*(1-mix)
   const panX=focusX*(scale-s*(1-mix)),panY=focusY*(scale-s*(1-mix))
 
-  // Update React only on state flips (zero RAF re-renders).
   const showCap=t>T_SETTLED+1200&&!zoomed
-  if(showCap!==lastCaption||zoomed!==lastZoomEmit||captionTop!==lastCapTop){
-   lastCaption=showCap;lastZoomEmit=zoomed;lastCapTop=captionTop
-   onState?.({showCaption:showCap,zoomed,captionTop})
+  if(showCap!==lastCaption||zoomed!==lastZoomEmit){
+   lastCaption=showCap;lastZoomEmit=zoomed
+   onState?.({showCaption:showCap,zoomed})
   }
 
-  // Soft breathing midnight-navy halo anchored behind the eyes.
+  // Soft breathing midnight-navy halo centered behind the eyes.
   const breath=.5+.5*Math.sin(t*.0011)
   const auraR=Math.max(width,height)*.56
-  const aura=ctx.createRadialGradient(0,originY,auraR*.06,0,originY,auraR)
+  const aura=ctx.createRadialGradient(0,0,auraR*.06,0,0,auraR)
   aura.addColorStop(0,`rgba(18,34,62,${(.16+.06*breath)*(1-.4*mix)})`)
   aura.addColorStop(.55,`rgba(9,16,32,${(.07+.03*breath)*(1-.5*mix)})`)
   aura.addColorStop(1,'rgba(0,0,0,0)')
   ctx.fillStyle=aura;ctx.fillRect(-width/2,-height/2,width,height)
 
-  // Rain falls ONLY during the intro & extended building phase (0 -> 10.6s).
+  // Rain falls ONLY during intro & building phase (0 -> 10.6s).
   if(!still&&t<T_SETTLED&&drops.length){
    const rainFade=1-smooth((t-(T_SETTLED-1600))/1600)
    if(rainFade>.01){
@@ -312,7 +322,7 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCap
    }
   }
 
-  // Shining twinkling stars fade in right behind the picture after the rain clears!
+  // Shining twinkling stars fade in behind the picture after the rain clears.
   if(t>T_SETTLED-1000&&stars.length){
    const starFadeIn=(still?1:smooth((t-(T_SETTLED-1000))/2200))*(1-.72*mix)
    if(starFadeIn>.01){
@@ -348,15 +358,15 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCap
    }
   }
 
-  const drawTX=mobile&&mix===0?Math.round(-panX):-panX
-  const drawTY=mobile&&mix===0?Math.round(originY-panY):originY-panY
-  ctx.save();ctx.translate(drawTX,drawTY);ctx.scale(scale,scale)
-  // 0 -> 2.8s: Large glowing JOSHITHA intro word.
+  // 0 -> 2.8s: Large glowing JOSHITHA word dead center in the viewport.
   if(t<2800){
+   ctx.save();ctx.scale(s,s)
    ctx.globalAlpha=smooth(t/1200)*(1-smooth((t-2000)/800))
    ctx.shadowColor='#adcfff';ctx.shadowBlur=22*s
    ctx.drawImage(title.canvas,-550,-228);ctx.shadowBlur=0;ctx.globalAlpha=1
+   ctx.restore()
   }
+
   while(taps.length&&now-taps[0].t>2000)taps.shift()
   if(t>1850){
    if(t>T_SETTLED){
@@ -374,8 +384,12 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCap
     gx+=(targetX-gx)*ease;gy+=(targetY-gy)*ease
     update(still?0:gx,still?0:gy,still?0:blink*.995)
    }
+
+   const drawTX=mobile&&mix===0?Math.round(-panX):-panX
+   const drawTY=mobile&&mix===0?Math.round(-panY):-panY
+
    if(mix>0){
-    ctx.rotate(tilt)
+    ctx.save();ctx.translate(drawTX,drawTY);ctx.scale(scale,scale);ctx.rotate(tilt)
     const c=Math.cos(tilt),sn=Math.sin(tilt)
     const cx=(panX*c+panY*sn)/scale+550,cy=(panY*c-panX*sn)/scale+228
     const rx=(width+height*sn)/(2*scale)+24,ry=(height+width*sn)/(2*scale)+12
@@ -394,48 +408,84 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCap
      ctx.globalAlpha=lum+(1-lum)*.24*mix*edge
      ctx.drawImage(stamp.canvas,x-p.w/2,y-p.h/2,p.w,p.h)
     }
+    ctx.restore()
+    cached=false
+   }else if(t<T_SETTLED){
+    // UNCLIPPED FULL-SCREEN SHATTER & RETURN TO CENTER!
+    // Words start in the middle inside JOSHITHA, split out across the ENTIRE viewport
+    // (scaled to each screen's own width, height & aspect ratio), then fly back to middle
+    // to form the eyes.
+    const ang=tilt*smooth((t-4900)/4900)
+    const cosA=Math.cos(ang),sinA=Math.sin(ang)
+    const spreadX=width*.46,spreadY=height*.46
+    const flyAlphaFade=1-smooth((t-8600)/1600)
+    if(flyAlphaFade>.01){
+     for(const p of particles){
+      const u=smooth((t-1900-p.delay*1100)/2900)
+      const v=smooth((t-4150-p.delay*1750)/4600)
+      const oxS=(p.ox-550)*s,oyS=(p.oy-228)*s
+      const lx=p.x-550,ly=p.y-228
+      const txS=(lx*cosA-ly*sinA)*s
+      const tyS=(lx*sinA+ly*cosA)*s
+      const sx=(oxS+(p.rx*spreadX-oxS)*u)*(1-v)+v*txS
+      const sy=(oyS+(p.ry*spreadY-oyS)*u)*(1-v)+v*tyS
+      const z=.35+.65*smooth(u*3)
+      const pw=Math.max(10,p.w*s*z*(1+.28*(1-v)))
+      const ph=Math.max(4,p.h*s*z*(1+.28*(1-v)))
+      ctx.globalAlpha=smooth((t-1880-p.delay*1050)/380)*(.58+.42*v)*flyAlphaFade
+      ctx.drawImage(sprites[p.w===24?0:1].canvas,sx-pw/2,sy-ph/2,pw,ph)
+     }
+     ctx.globalAlpha=1
+    }
+    // Smoothly materialize the exact luminance-mapped eyes portrait in the middle as words land.
+    if(t>5200){
+     layer.save()
+     layer.clearRect(0,0,W,H)
+     layer.drawImage(grid.canvas,0,0,W,H)
+     layer.globalCompositeOperation='source-atop'
+     layer.globalAlpha=smooth((t-5200)/900);layer.fillStyle='#cfdeee';layer.fillRect(0,0,W,H)
+     layer.globalAlpha=smooth((t-5600)/4400)
+     layer.drawImage(field.canvas,0,0)
+     layer.globalAlpha=1;layer.globalCompositeOperation='source-over'
+     layer.restore()
+     ctx.save()
+     ctx.translate(drawTX,drawTY);ctx.scale(s,s);ctx.rotate(ang)
+     ctx.globalAlpha=smooth((t-5200)/3200)
+     ctx.drawImage(layer.canvas,-550,-228,W,H)
+     ctx.restore()
+    }
     cached=false
    }else{
-   const settled=t>=T_SETTLED
-   layer.save()
-   const moving=taps.some(tap=>now-tap.t<760)&&!still
-   if(cached&&settled&&!moving){
-     layer.beginPath();layer.rect(120,150,830,232);layer.clip()
-   }
-   cached=settled&&!moving
-   layer.clearRect(0,0,W,H)
-   const ripple=!still&&taps.length&&now-taps[taps.length-1].t<760
-   if(settled&&!ripple)layer.drawImage(grid.canvas,0,0,W,H)
-   else for(const p of particles){
-     // Extended, unhurried building animation (~8.5s total from shatter to lock).
-     const u=smooth((t-1900-p.delay*1100)/2900)
-     const v=smooth((t-4150-p.delay*1750)/4600)
-     // On mobile, start the incoming scatter slightly higher near the top of the screen.
-     const startOy=mobile?p.oy-110*smooth(1-v):p.oy
-     let x=(p.ox+u*p.vx)*(1-v)+v*p.x,y=(startOy+u*p.vy)*(1-v)+v*p.y
-     if(ripple)for(const tap of taps){
-       const age=(now-tap.t)/760
-       if(age>=1)continue
-       const dx=x-550-tap.x,dy=y-228-tap.y-tilt*(p.x-550),r=Math.sqrt(dx*dx+dy*dy)+.1
-       const wave=9*Math.sin(age*Math.PI)*(1-age)*Math.exp(-(((r-190*age)/32)**2))/r
-       x+=wave*dx;y+=wave*dy
-     }
-     const z=.3+.7*smooth(u*3)
-     layer.globalAlpha=smooth((t-1880-p.delay*1050)/380)*(.56+.44*v)
-     layer.drawImage(sprites[p.w===24?0:1].canvas,x-z*p.w/2,y-z*p.h/2,z*p.w,z*p.h)
-   }
-   if(t>5100){
-   layer.globalAlpha=1;layer.globalCompositeOperation='source-in'
-   layer.globalAlpha=smooth((t-5100)/900);layer.globalCompositeOperation='source-atop';layer.fillStyle='#cfdeee';layer.fillRect(0,0,W,H)
-   layer.globalCompositeOperation='source-atop';layer.globalAlpha=smooth((t-5100)/5050)
-   layer.drawImage(field.canvas,0,0)
-   layer.globalAlpha=1;layer.globalCompositeOperation='source-over'
-   }
-   layer.restore()
-   ctx.rotate(tilt*smooth((t-4900)/4900));ctx.drawImage(layer.canvas,-550,-228,W,H)
+    // Settled interactive eyes portrait centered cleanly in the middle.
+    ctx.save();ctx.translate(drawTX,drawTY);ctx.scale(s,s)
+    layer.save()
+    const moving=taps.some(tap=>now-tap.t<760)&&!still
+    if(cached&&!moving){
+      layer.beginPath();layer.rect(120,150,830,232);layer.clip()
+    }
+    cached=!moving
+    layer.clearRect(0,0,W,H)
+    const ripple=!still&&taps.length&&now-taps[taps.length-1].t<760
+    if(!ripple)layer.drawImage(grid.canvas,0,0,W,H)
+    else for(const p of particles){
+      let x=p.x,y=p.y
+      for(const tap of taps){
+        const age=(now-tap.t)/760
+        if(age>=1)continue
+        const dx=x-550-tap.x,dy=y-228-tap.y-tilt*(p.x-550),r=Math.sqrt(dx*dx+dy*dy)+.1
+        const wave=9*Math.sin(age*Math.PI)*(1-age)*Math.exp(-(((r-190*age)/32)**2))/r
+        x+=wave*dx;y+=wave*dy
+      }
+      layer.drawImage(sprites[p.w===24?0:1].canvas,x-p.w/2,y-p.h/2,p.w,p.h)
+    }
+    layer.globalAlpha=1;layer.globalCompositeOperation='source-atop'
+    layer.drawImage(field.canvas,0,0)
+    layer.globalCompositeOperation='source-over'
+    layer.restore()
+    ctx.rotate(tilt);ctx.drawImage(layer.canvas,-550,-228,W,H)
+    ctx.restore()
    }
   }
-  ctx.restore()
 
   // Delicate diagonal moonlight sheen drifting softly across the eyes every ~14s.
   if(!still&&t>T_SETTLED+2500&&mix<.2){
@@ -468,7 +518,7 @@ function play(canvas:HTMLCanvasElement,img:HTMLImageElement,onState?:(s:{showCap
   for(const tap of taps){
    const a=(now-tap.t)/2000
    const tx2=Math.min(width/2-44,Math.max(44-width/2,tap.x*scale-panX))
-   const tyBase=originY+tap.y*scale-panY
+   const tyBase=tap.y*scale-panY
    const ty2=tyBase-(still?0:24*a)
    if(!still&&a<.45){
     const rp=a/.45
@@ -497,7 +547,7 @@ export default function Eyes(){
  const userMutedRef=useRef(false)
  const fadeTimerRef=useRef<number|null>(null)
  const [soundOn,setSoundOn]=useState(false)
- const [ui,setUi]=useState<{showCaption:boolean,zoomed:boolean,captionTop:number|null}>({showCaption:false,zoomed:false,captionTop:null})
+ const [ui,setUi]=useState({showCaption:false,zoomed:false})
 
  function fadeIn(audio:HTMLAudioElement,target=.82,duration=4800){
   if(fadeTimerRef.current!==null)clearInterval(fadeTimerRef.current)
@@ -602,12 +652,11 @@ export default function Eyes(){
    }}
    aria-label="Joshitha word portrait. Tap to zoom into the names. Tap again or press Escape to zoom out. Press R to replay. Press M to mute or unmute."
   />
-  {/* Delicate poetic whisper placed beneath the eyes on both mobile (top-anchored) and desktop */}
+  {/* Delicate poetic whisper beneath the centered eyes once formed */}
   <div
    aria-hidden="true"
    style={{
-    position:'fixed',left:0,right:0,
-    ...(ui.captionTop!==null?{top:ui.captionTop}:{bottom:'clamp(28px,8vh,74px)'}),
+    position:'fixed',left:0,right:0,bottom:'clamp(28px,8vh,74px)',
     textAlign:'center',pointerEvents:'none',zIndex:5,
     fontFamily:'Georgia,serif',fontStyle:'italic',
     fontSize:'clamp(11px,2.2vw,14px)',letterSpacing:'.22em',
