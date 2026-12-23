@@ -562,7 +562,10 @@ export default function Eyes(){
 
  function startAudio(audio:HTMLAudioElement,restart=false){
   if(userMutedRef.current)return
-  if(!restart&&!audio.paused)return
+  if(!restart&&!audio.paused){
+   if(fadeTimerRef.current===null&&audio.volume<.05){setSoundOn(true);fadeIn(audio)}
+   return
+  }
   if(restart)audio.currentTime=0
   const req=audio.play()
   if(req)req.then(()=>{setSoundOn(true);fadeIn(audio)}).catch(()=>{setSoundOn(false)})
