@@ -1,8 +1,5 @@
 {
   "dependencies": {
-    "@fontsource/cormorant-garamond": "5.3.1",
-    "@fontsource/great-vibes": "5.3.1",
-    "@tweenjs/tween.js": "25.0.0",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "esbuild": "^0.28.2",
@@ -12,10 +9,6 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "check": "tsc --noEmit --strict --jsx react-jsx --module esnext --moduleResolution bundler --target es2022 main.tsx assets.d.ts",
-    "test": "node test.mjs"
-  },
-  "devDependencies": {
-    "playwright": "1.66.1"
+    "check": "tsc --noEmit --strict --jsx react-jsx --module esnext --moduleResolution bundler --target es2022 main.tsx assets.d.ts"
   }
 }

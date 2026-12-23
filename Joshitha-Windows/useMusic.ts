@@ -8,43 +8,62 @@ export function useMusic() {
   const [soundOn, setSoundOn] = useState(false)
   const [available, setAvailable] = useState(true)
 
-  // Invalidate pending play() promises as well as a fade already in progress.
   const cancel = useCallback(() => {
     generation.current++
     window.clearInterval(fade.current)
     fade.current = undefined
   }, [])
 
+  const startFade = useCallback(
+    (audio: HTMLAudioElement) => {
+      window.clearInterval(fade.current)
+      setSoundOn(true)
+      const start = performance.now()
+      fade.current = window.setInterval(() => {
+        const progress = Math.min(1, (performance.now() - start) / 4800)
+        // Smooth perceptual swell from near-silence out to 0.82 over 4.8 seconds.
+        audio.volume = Math.max(0.00001, 0.82 * progress ** 2.2)
+        if (progress === 1) {
+          window.clearInterval(fade.current)
+          fade.current = undefined
+        }
+      }, 30)
+    },
+    []
+  )
+
   const play = useCallback(
     async (rewind: boolean) => {
       const audio = audioRef.current
-      if (!audio || audio.error || (!rewind && !audio.paused)) return
+      if (!audio || audio.error) return
+      if (!rewind && !audio.paused) {
+        // Guard against native autoPlay starting before useEffect while volume is still near zero.
+        if (fade.current === undefined && audio.volume < 0.05 && !muted.current) {
+          startFade(audio)
+        }
+        return
+      }
       if (rewind) audio.currentTime = 0
       if (muted.current) return
       cancel()
       const request = generation.current
-      // An almost silent start still asks the browser for audible playback.
-      // A zero volume autoplay may be paused as soon as the volume rises.
+      // Almost-silent start ensures the browser counts this as audible playback
+      // rather than pausing as soon as the fade-in lifts volume above zero.
       audio.volume = 0.00001
       try {
         await audio.play()
       } catch (error) {
         if (request !== generation.current) return
         setSoundOn(false)
-        // A blocked autoplay can be retried with the next user gesture.
-        if (error instanceof DOMException && error.name === 'NotSupportedError') setAvailable(false)
+        if (error instanceof DOMException && error.name === 'NotSupportedError') {
+          setAvailable(false)
+        }
         return
       }
       if (request !== generation.current || audio.paused) return
-      setSoundOn(true)
-      const start = performance.now()
-      fade.current = window.setInterval(() => {
-        const progress = Math.min(1, (performance.now() - start) / 4800)
-        audio.volume = Math.max(0.00001, 0.82 * progress ** 2.2)
-        if (progress === 1) cancel()
-      }, 30)
+      startFade(audio)
     },
-    [cancel]
+    [cancel, startFade]
   )
 
   const toggle = useCallback(() => {
@@ -60,9 +79,11 @@ export function useMusic() {
       setSoundOn(false)
     }
   }, [cancel, play])
+
   const unlock = useCallback(() => {
     void play(false)
   }, [play])
+
   const restart = useCallback(() => {
     void play(true)
   }, [play])
@@ -70,6 +91,7 @@ export function useMusic() {
   useEffect(() => {
     const audio = audioRef.current
     if (!audio) return
+    audio.loop = true
     function paused() {
       if (!audio?.paused) return
       cancel()
